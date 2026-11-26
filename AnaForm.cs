@@ -35,9 +35,28 @@ public partial class AnaForm : Form
 
     private void NotlariDosyadanYukle()
     {
-        _depo.Yukle();
+        try
+        {
+            _depo.Yukle();
+            DurumGoster(_depo.Sayi == 0 ? "Kayıtlı not yok, yeni bir not ekleyin." : $"{_depo.Sayi} not yüklendi.");
+        }
+        catch (NotDosyasiBozukException ex)
+        {
+            // Bozuk dosyayı yedekleyip boş listeyle devam et; uygulama çökmesin.
+            string yedek = _dosyaServisi.BozukDosyayiYedekle();
+            _depo.Yukle();
+            MessageBox.Show(
+                $"{ex.Message}\n\nBozuk dosya şuraya yedeklendi:\n{yedek}\n\nBoş bir not listesiyle devam ediliyor.",
+                "Not dosyası bozuk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            DurumGoster("Bozuk dosya yedeklendi, boş listeyle başlandı.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Not dosyası okunamadı:\n{ex.Message}", "Yükleme hatası",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            DurumGoster("Notlar yüklenemedi.");
+        }
         ListeyiYenile();
-        DurumGoster($"{_depo.Sayi} not yüklendi.");
     }
 
     // ---------- Liste ----------
@@ -224,10 +243,65 @@ public partial class AnaForm : Form
 
     // ---------- Diğer ----------
 
-    private void btnDisaAktar_Click(object? sender, EventArgs e) { }
-    private void menuYenidenYukle_Click(object? sender, EventArgs e) => NotlariDosyadanYukle();
+    private void btnDisaAktar_Click(object? sender, EventArgs e)
+    {
+        if (_seciliNot == null)
+        {
+            MessageBox.Show("Dışa aktarmak için önce listeden bir not seçin.", "Not seçilmedi",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        // Ekranda kaydedilmemiş hâli varsa önce kaydet ki dosyaya güncel içerik yazılsın.
+        if (_kaydedilmemisDegisiklikVar && !NotuKaydet()) return;
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Notu düz metin olarak dışa aktar",
+            Filter = "Metin dosyası (*.txt)|*.txt",
+            FileName = GecerliDosyaAdi(_seciliNot.Baslik) + ".txt"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        try
+        {
+            NotDosyaServisi.DisaAktar(_seciliNot, dialog.FileName);
+            DurumGoster($"Dışa aktarıldı: {dialog.FileName}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Dosya yazılamadı:\n{ex.Message}", "Dışa aktarma hatası",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>Başlıktaki dosya adında kullanılamayan karakterleri temizler.</summary>
+    private static string GecerliDosyaAdi(string baslik)
+    {
+        var gecersiz = Path.GetInvalidFileNameChars();
+        var temiz = new string(baslik.Select(c => gecersiz.Contains(c) ? '_' : c).ToArray()).Trim();
+        return string.IsNullOrEmpty(temiz) ? "not" : temiz;
+    }
+
+    private void menuYenidenYukle_Click(object? sender, EventArgs e)
+    {
+        if (DegisiklikleriKorumakIcinSor())
+        {
+            NotlariDosyadanYukle();
+            YeniNotHazirla();
+        }
+    }
+
     private void menuCikis_Click(object? sender, EventArgs e) => Close();
-    private void menuHakkinda_Click(object? sender, EventArgs e) { }
+
+    private void menuHakkinda_Click(object? sender, EventArgs e)
+    {
+        MessageBox.Show(
+            "Not Defteri — YMH219 Nesne Tabanlı Programlama ek ödevi\n\n" +
+            "Notlar JSON olarak serileştirilip şu dosyada saklanır:\n" + _dosyaServisi.DosyaYolu +
+            "\n\nMehmet Furkan Akyar — 240541056",
+            "Hakkında", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
 
     private void AnaForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
