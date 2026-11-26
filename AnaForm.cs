@@ -62,8 +62,22 @@ public partial class AnaForm : Form
 
     private void lstNotlar_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (lstNotlar.SelectedItem is Not not && not != _seciliNot)
+        if (lstNotlar.SelectedItem is not Not not || not == _seciliNot) return;
+
+        if (DegisiklikleriKorumakIcinSor())
+        {
             NotuGoster(not);
+            // Kaydetme listeyi yenilemiş olabilir; seçimi tıklanan nota sabitle.
+            lstNotlar.SelectedItem = not;
+        }
+        else
+        {
+            // Kullanıcı vazgeçti: seçimi eski nota geri al.
+            lstNotlar.SelectedIndexChanged -= lstNotlar_SelectedIndexChanged;
+            if (_seciliNot != null) lstNotlar.SelectedItem = _seciliNot;
+            else lstNotlar.ClearSelected();
+            lstNotlar.SelectedIndexChanged += lstNotlar_SelectedIndexChanged;
+        }
     }
 
     private void txtArama_TextChanged(object? sender, EventArgs e)
@@ -121,14 +135,103 @@ public partial class AnaForm : Form
         lblDurum.Text = $"{DateTime.Now:HH:mm:ss}  {mesaj}";
     }
 
-    // ---------- Butonlar / menü (sonraki adımda dolduruluyor) ----------
+    // ---------- Ekle / Düzenle / Sil ----------
 
-    private void btnYeni_Click(object? sender, EventArgs e) => YeniNotHazirla();
-    private void btnKaydet_Click(object? sender, EventArgs e) { }
-    private void btnSil_Click(object? sender, EventArgs e) { }
+    private void btnYeni_Click(object? sender, EventArgs e)
+    {
+        if (DegisiklikleriKorumakIcinSor())
+            YeniNotHazirla();
+    }
+
+    private void btnKaydet_Click(object? sender, EventArgs e) => NotuKaydet();
+
+    /// <summary>Alanlardaki bilgiyi kaydeder. Başarılıysa true döner.</summary>
+    private bool NotuKaydet()
+    {
+        try
+        {
+            if (_seciliNot == null)
+            {
+                _seciliNot = _depo.Ekle(txtBaslik.Text, txtIcerik.Text, cmbKategori.Text);
+                DurumGoster($"\"{_seciliNot.Baslik}\" eklendi.");
+            }
+            else
+            {
+                _depo.Guncelle(_seciliNot, txtBaslik.Text, txtIcerik.Text, cmbKategori.Text);
+                DurumGoster($"\"{_seciliNot.Baslik}\" güncellendi.");
+            }
+
+            ListeyiYenile(_seciliNot);
+            NotuGoster(_seciliNot);
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            // Kullanıcı hatası (boş başlık gibi): uyar ve alana odaklan.
+            MessageBox.Show(ex.Message, "Eksik bilgi", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            txtBaslik.Focus();
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Not dosyaya yazılamadı:\n{ex.Message}", "Kayıt hatası",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private void btnSil_Click(object? sender, EventArgs e)
+    {
+        if (_seciliNot == null) return;
+
+        var cevap = MessageBox.Show($"\"{_seciliNot.Baslik}\" notu silinsin mi?", "Notu sil",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (cevap != DialogResult.Yes) return;
+
+        try
+        {
+            string baslik = _seciliNot.Baslik;
+            _depo.Sil(_seciliNot);
+            ListeyiYenile();
+            YeniNotHazirla();
+            DurumGoster($"\"{baslik}\" silindi.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Silme işlemi kaydedilemedi:\n{ex.Message}", "Kayıt hatası",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    /// <summary>
+    /// Kaydedilmemiş değişiklik varsa kullanıcıya sorar.
+    /// Devam edilebilecekse true, işlem iptal edilmeliyse false döner.
+    /// </summary>
+    private bool DegisiklikleriKorumakIcinSor()
+    {
+        if (!_kaydedilmemisDegisiklikVar) return true;
+
+        var cevap = MessageBox.Show("Kaydedilmemiş değişiklikler var. Kaydedilsin mi?", "Not Defteri",
+            MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+
+        return cevap switch
+        {
+            DialogResult.Yes => NotuKaydet(),
+            DialogResult.No => true,
+            _ => false
+        };
+    }
+
+    // ---------- Diğer ----------
+
     private void btnDisaAktar_Click(object? sender, EventArgs e) { }
     private void menuYenidenYukle_Click(object? sender, EventArgs e) => NotlariDosyadanYukle();
     private void menuCikis_Click(object? sender, EventArgs e) => Close();
     private void menuHakkinda_Click(object? sender, EventArgs e) { }
-    private void AnaForm_FormClosing(object? sender, FormClosingEventArgs e) { }
+
+    private void AnaForm_FormClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (!DegisiklikleriKorumakIcinSor())
+            e.Cancel = true;
+    }
 }
